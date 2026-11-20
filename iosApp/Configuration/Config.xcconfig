@@ -1,0 +1,12 @@
+// ============ PON AQUÍ TUS DATOS ============
+
+// Client ID de tipo "iOS" creado en Google Cloud Console (APIs y servicios → Credenciales).
+// Se ve así: 1234567890-abcdefg.apps.googleusercontent.com
+GOOGLE_IOS_CLIENT_ID=TU_CLIENT_ID.apps.googleusercontent.com
+
+// Tu Team ID de Apple (Xcode → Settings → Accounts). Vacío funciona en el simulador.
+TEAM_ID=
+
+// Debe coincidir con el "Bundle ID" que pusiste al crear el client ID de iOS en Google Cloud.
+BUNDLE_ID=com.photoswipe.app
+APP_NAME=PhotoSwipe
