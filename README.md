@@ -1,86 +1,124 @@
-# PhotoSwipe 📸
+# Health Check Monitor 🩺
 
-App **Kotlin Multiplataforma** (Android + iOS, UI 100% en Compose Multiplatform) que se conecta a tu Google Photos y te deja decidir foto por foto con swipe estilo Tinder:
+Ejemplo para enseñar **cómo funciona el endpoint `/health` de un microservicio** y cómo un *monitor* lo vigila:
 
-- **→ derecha / ♥** = conservar
-- **← izquierda / ✕** = mandar al **Archive**
-- **↺** = deshacer la última
-
-Lo que ya decidiste (conservada o Archive) **no vuelve a aparecer nunca**, aunque la vuelvas a elegir en el picker.
+1. **`demo-api`**: un microservicio Express que expone `GET /health` (200 = UP, 503 = DOWN).
+2. **`monitor`**: un servicio Node + Express con un **cron** que cada `CHECK_INTERVAL_MS` milisegundos le tira un `GET` a cada URL de `TARGETS` y **guarda en Postgres** la fecha y si estuvo activo.
+3. **`db`**: Postgres con la tabla `health_checks`.
 
 ```
-composeApp/
-  src/commonMain/   ← casi todo: UI, swipe, cliente de la Picker API, persistencia
-  src/androidMain/  ← login con Google Identity Services + MainActivity
-  src/iosMain/      ← login OAuth + PKCE (ASWebAuthenticationSession) + MainViewController
-iosApp/             ← proyecto Xcode mínimo (solo incrusta la UI de Kotlin)
+            cada N ms (GET)
+ monitor ─────────────────────▶ demo-api /health          (dentro de Docker)
+    │    ─────────────────────▶ https://lo-que-sea/health (afuera en el mundo)
+    │
+    └── INSERT ──▶ Postgres (health_checks)
 ```
 
----
+## Levantarlo
 
-## ⚠️ Lo que Google permite (y lo que no)
+```bash
+cp .env.example .env      # ajusta el intervalo y los targets
+docker compose up --build
+```
 
-Desde **marzo de 2025** Google cerró la Library API para apps de terceros:
+En los logs del monitor vas a ver algo así:
 
-| Quería | ¿Se puede? | Cómo lo resuelve la app |
+```
+✅ http://demo-api:3000/health -> 200 (5 ms)
+✅ https://httpbin.org/status/200 -> 200 (180 ms)
+```
+
+## Configuración (variables de entorno, en `.env`)
+
+| Variable | Default | Qué hace |
 |---|---|---|
-| Leer toda tu biblioteca automáticamente | ❌ | Usa la **Google Photos Picker API**: se abre Google Photos y tú eliges las fotos (hasta 2000 por ronda; puedes seleccionar días/álbumes completos). |
-| Mover fotos existentes a un álbum "archive" / "conservadas" | ❌ (solo se pueden añadir a álbumes fotos **subidas por la propia app**) | El **Archive** y las **Conservadas** viven dentro de la app (guardadas en el teléfono). |
-| Borrar fotos | ❌ (no existe API de borrado) | En la pantalla Archive: **Copiar lista** (nombre de archivo + fecha) → buscas en Google Photos y borras → **Vaciar lista**. |
+| `CHECK_INTERVAL_MS` | `10000` | Cada cuántos ms corre el cron (mínimo 1000) |
+| `REQUEST_TIMEOUT_MS` | `5000` | Si no responde en este tiempo, cuenta como caído |
+| `TARGETS` | `http://demo-api:3000/health,https://httpbin.org/status/200` | URLs a vigilar, separadas por coma |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | `health` | Credenciales de la BD |
+
+> Desde el contenedor, otro servicio del compose se llama por su nombre (`http://demo-api:3000`), no por `localhost`.
+
+## Endpoints
+
+**demo-api** (`localhost:3000`)
+
+| Método | Ruta | |
+|---|---|---|
+| GET | `/health` | `200 {"status":"UP"}` o `503 {"status":"DOWN"}` |
+| POST | `/toggle` | Lo "enferma" / "cura" para la demo |
+
+**monitor** (`localhost:4000`)
+
+| Método | Ruta | |
+|---|---|---|
+| GET | `/status` | Último estado y % de uptime en 24 h por endpoint |
+| GET | `/checks?limit=20&target=<url>` | Historial de chequeos |
+| POST | `/checks/run` | Fuerza un chequeo ya, sin esperar al cron |
+| GET | `/health` | El health del propio monitor (revisa la BD) |
+
+## Guion para la clase
+
+```bash
+curl localhost:3000/health                 # 1. Así se ve un health sano
+curl localhost:4000/status                 # 2. El monitor ya lo está registrando
+curl -X POST localhost:3000/toggle         # 3. Tumbamos el servicio...
+curl -i localhost:3000/health              #    ...ahora responde 503
+curl localhost:4000/status                 # 4. last_is_up=false y baja el uptime
+docker compose stop demo-api               # 5. Ahora ni responde: error ENOTFOUND / ECONNREFUSED
+docker compose start demo-api
+docker compose exec db psql -U health -c "select * from health_checks order by checked_at desc limit 10;"
+```
+
+Preguntas para discutir con el alumno:
+
+- ¿Qué diferencia hay entre **"no responde"** (timeout / conexión rechazada) y **"responde 503"**?
+- **Liveness vs readiness**: "el proceso está vivo" vs "puedo atender tráfico (mi BD responde)".
+- ¿Qué debería revisar un `/health` real? (BD, colas, APIs de las que depende…) ¿Y qué **no** (algo lento o caro)?
+- ¿Qué pasa si el chequeo tarda más que el intervalo? (ver `running` en `monitor/src/checker.js`)
+- ¿Cómo alertarías? (ej. 3 fallos seguidos → mandar un mensaje a Teams/Slack)
+
+## Estructura
+
+```
+docker-compose.yml
+.env.example
+db/init.sql               ← tabla health_checks
+demo-api/src/index.js     ← el microservicio con /health
+monitor/src/
+  config.js               ← lee las variables de entorno
+  checker.js              ← el GET + el cron (setInterval)
+  db.js                   ← INSERT y consultas
+  index.js                ← API Express del monitor
+```
 
 ---
 
-## 🔑 Configurar las credenciales de Google (una sola vez)
+## ¿Esto ya existe? Sí — así se hace en el mundo real
 
-En <https://console.cloud.google.com>:
+Hay **dos piezas** distintas y conviene separarlas en la clase:
 
-1. **Crea un proyecto** (o usa uno existente).
-2. **APIs y servicios → Biblioteca** → busca **"Photos Picker API"** → **Habilitar**.
-3. **Pantalla de consentimiento OAuth** (Google Auth Platform):
-   - Tipo de usuario: **Externo**.
-   - En **Acceso a datos / Scopes** agrega: `https://www.googleapis.com/auth/photospicker.mediaitems.readonly`
-   - En **Público / Usuarios de prueba** agrega tu cuenta de Gmail (mientras la app esté en modo "Testing" solo esos usuarios pueden entrar).
+**A) Exponer el `/health`** (lo hace cada microservicio):
 
-### iOS (tu caso principal)
+| Stack | Herramienta |
+|---|---|
+| Spring Boot | **Spring Boot Actuator** → `/actuator/health` (con liveness/readiness) |
+| Node / Express | `@godaddy/terminus`, `express-actuator`, o a mano como en `demo-api` |
+| Django | `django-health-check` |
+| Flask | `flask-healthz`, `healthcheck` |
+| .NET | `AddHealthChecks()` / `MapHealthChecks("/health")` nativo de ASP.NET Core |
 
-4. **Credenciales → Crear credenciales → ID de cliente de OAuth → Tipo: iOS**
-   - Bundle ID: `com.photoswipe.app` (o el que pongas en `BUNDLE_ID`).
-5. Copia el **Client ID** (`123…-abc….apps.googleusercontent.com`) y pégalo en
-   **`iosApp/Configuration/Config.xcconfig`**:
-   ```
-   GOOGLE_IOS_CLIENT_ID=123456789-abcdef.apps.googleusercontent.com
-   TEAM_ID=TU_TEAM_ID_DE_APPLE   # vacío funciona en el simulador
-   ```
-   Eso es todo: el esquema de redirección (`com.googleusercontent.apps.…`) se calcula solo.
+**B) Vigilarlo y guardar el historial** (lo que hace `monitor`):
 
-### Android
+| Opción | Notas |
+|---|---|
+| **Azure Application Insights → Availability tests** | Lo más directo en Azure: le pega a tu URL desde varias regiones, guarda historial y alerta |
+| **Azure App Service → Health check** | Si el servicio está en App Service, saca instancias enfermas del balanceador |
+| AWS: **Route 53 health checks** / **CloudWatch Synthetics** | Equivalente en AWS |
+| GCP: **Cloud Monitoring uptime checks** | Equivalente en Google Cloud |
+| **Kubernetes** liveness / readiness probes | Reinicia o saca de servicio al pod que falla (no guarda historial) |
+| **Uptime Kuma** | Self-hosted, un solo contenedor Docker, con dashboard y alertas. Lo más parecido a este repo "ya hecho" |
+| **Gatus**, **Prometheus + Blackbox Exporter + Grafana** | Self-hosted, más orientados a métricas/SRE |
+| **Spring Boot Admin** | Dashboard que lee los Actuator de tus servicios Spring |
 
-4. **Credenciales → Crear credenciales → ID de cliente de OAuth → Tipo: Android**
-   - Nombre del paquete: `com.photoswipe.app`
-   - Huella SHA-1: ejecuta `./gradlew :composeApp:signingReport` y copia el `SHA1` de la variante `debug`.
-5. No hay que pegar nada en el código: Google reconoce la app por paquete + SHA-1.
-
----
-
-## ▶️ Ejecutar
-
-**Requisitos:** Android Studio (con el plugin *Kotlin Multiplatform*) y, para iOS, una Mac con Xcode 16+.
-
-- **iPhone:** abre `iosApp/iosApp.xcodeproj` en Xcode → elige tu iPhone o un simulador → ▶️.
-  (También puedes lanzarlo desde Android Studio con la configuración `iosApp`.) La primera compilación tarda unos minutos porque Gradle compila el framework de Kotlin.
-- **Android:** abre la carpeta en Android Studio → configuración `composeApp` → ▶️, o `./gradlew :composeApp:installDebug`.
-
-## 🔄 Flujo de uso
-
-1. **Conectar con Google Photos** → login de Google.
-2. **Elegir fotos** → se abre Google Photos, seleccionas y tocas **Listo** → regresas a la app (detecta la selección sola, o toca "Ya terminé").
-3. Desliza. Las que ya habías decidido antes se saltan automáticamente.
-4. **Ver Archive** → copia la lista, bórralas en Google Photos y vacía la lista.
-   **Ver conservadas** → lista de las que guardaste; "Olvidar" permite volver a evaluarla.
-
-## Notas técnicas
-
-- Las URLs de las fotos de la Picker API caducan a los ~60 min y necesitan el header `Authorization`; la app renueva token y URLs automáticamente durante sesiones largas.
-- Las decisiones se guardan con [multiplatform-settings](https://github.com/russhwolf/multiplatform-settings) (SharedPreferences / NSUserDefaults), por ID de Google y, como respaldo, por nombre de archivo + fecha.
-- En iOS el refresh token se guarda en `NSUserDefaults`; para publicar la app conviene moverlo al Keychain (hay un `TODO` en `IosAuthProvider.kt`).
-- Stack: Kotlin 2.2.21 · Compose Multiplatform 1.9.3 · Ktor 3.3 · Coil 3.3 · AGP 8.11.
+> **Eureka** (Spring Cloud Netflix) es *service discovery*: los servicios se registran y mandan heartbeats para saber quién está vivo y a dónde rutear, pero no es un monitor de uptime con historial.

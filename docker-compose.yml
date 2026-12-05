@@ -1,0 +1,47 @@
+services:
+  # Base de datos donde guardamos cada chequeo
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-health}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-health}
+      POSTGRES_DB: ${POSTGRES_DB:-health}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-health} -d ${POSTGRES_DB:-health}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Un microservicio de ejemplo que EXPONE /health (el que vigilamos)
+  demo-api:
+    build: ./demo-api
+    ports:
+      - "3000:3000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  # El monitor: un cron que le pega a los /health y guarda el resultado
+  monitor:
+    build: ./monitor
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PORT: 4000
+      CHECK_INTERVAL_MS: ${CHECK_INTERVAL_MS:-10000}
+      REQUEST_TIMEOUT_MS: ${REQUEST_TIMEOUT_MS:-5000}
+      TARGETS: ${TARGETS:-http://demo-api:3000/health}
+      DATABASE_URL: postgres://${POSTGRES_USER:-health}:${POSTGRES_PASSWORD:-health}@db:5432/${POSTGRES_DB:-health}
+    ports:
+      - "4000:4000"
+
+volumes:
+  db-data:
