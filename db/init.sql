@@ -11,3 +11,7 @@ CREATE TABLE IF NOT EXISTS health_checks (
 
 CREATE INDEX IF NOT EXISTS idx_health_checks_target_time
   ON health_checks (target_url, checked_at DESC);
+
+-- Para consultas por rango de fechas sin filtrar por endpoint (GET /metrics?from=&to=)
+CREATE INDEX IF NOT EXISTS idx_health_checks_time
+  ON health_checks (checked_at DESC);

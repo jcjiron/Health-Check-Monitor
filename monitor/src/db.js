@@ -11,18 +11,49 @@ async function saveCheck(check) {
   );
 }
 
-async function listChecks({ limit = 50, target } = {}) {
-  const params = [Math.min(Number(limit) || 50, 500)];
-  let where = '';
-  if (target) {
-    params.push(target);
-    where = 'WHERE target_url = $2';
-  }
-  const { rows } = await pool.query(
-    `SELECT * FROM health_checks ${where} ORDER BY checked_at DESC LIMIT $1`,
+// Métricas paginadas, filtrables por rango de fechas y por endpoint.
+// filters = { target, from: Date|null, to: Date|null, page, pageSize }
+async function getMetrics({ target, from, to, page, pageSize }) {
+  const conds = [];
+  const params = [];
+  if (target) { params.push(target); conds.push(`target_url = $${params.length}`); }
+  if (from)   { params.push(from);   conds.push(`checked_at >= $${params.length}`); }
+  if (to)     { params.push(to);     conds.push(`checked_at <  $${params.length}`); }
+  const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+
+  // Resumen del rango completo (no solo de la página), por endpoint
+  const summaryQ = pool.query(
+    `SELECT target_url,
+            COUNT(*)::int                                   AS total_checks,
+            COUNT(*) FILTER (WHERE is_up)::int              AS up_checks,
+            COUNT(*) FILTER (WHERE NOT is_up)::int          AS down_checks,
+            ROUND(100.0 * AVG(CASE WHEN is_up THEN 1 ELSE 0 END), 2)::float AS uptime_pct,
+            ROUND(AVG(response_time_ms))::int               AS avg_response_ms,
+            MIN(checked_at)                                 AS first_check,
+            MAX(checked_at)                                 AS last_check,
+            MAX(checked_at) FILTER (WHERE NOT is_up)        AS last_down_at
+       FROM health_checks ${where}
+      GROUP BY target_url
+      ORDER BY target_url`,
     params
   );
-  return rows;
+
+  // La página pedida (más recientes primero)
+  const offset = (page - 1) * pageSize;
+  const dataQ = pool.query(
+    `SELECT * FROM health_checks ${where}
+      ORDER BY checked_at DESC, id DESC
+      LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+    [...params, pageSize, offset]
+  );
+
+  const [summary, data] = await Promise.all([summaryQ, dataQ]);
+  const total = summary.rows.reduce((n, r) => n + r.total_checks, 0);
+  return {
+    pagination: { page, pageSize, total, totalPages: Math.ceil(total / pageSize) },
+    summary: summary.rows,
+    data: data.rows,
+  };
 }
 
 // Último estado + % de disponibilidad en las últimas 24h, por endpoint
@@ -43,4 +74,4 @@ async function summary() {
   return rows;
 }
 
-module.exports = { pool, saveCheck, listChecks, summary };
+module.exports = { pool, saveCheck, getMetrics, summary };

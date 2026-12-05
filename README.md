@@ -53,9 +53,42 @@ En los logs del monitor vas a ver algo así:
 | Método | Ruta | |
 |---|---|---|
 | GET | `/status` | Último estado y % de uptime en 24 h por endpoint |
-| GET | `/checks?limit=20&target=<url>` | Historial de chequeos |
+| GET | `/metrics?from=&to=&target=&page=&pageSize=` | Historial **paginado y por rango de fechas**, con resumen de uptime |
 | POST | `/checks/run` | Fuerza un chequeo ya, sin esperar al cron |
 | GET | `/health` | El health del propio monitor (revisa la BD) |
+
+### `GET /metrics`: ¿estuvo activo de enero a marzo?
+
+| Query param | Ejemplo | |
+|---|---|---|
+| `from` | `2026-01-01` | Desde (incluido). Acepta `YYYY-MM-DD` o ISO completo `2026-01-01T08:00:00Z` |
+| `to` | `2026-03-31` | Hasta. Si es solo el día, **incluye el día completo** |
+| `target` | `http://demo-api:3000/health` | Opcional: solo un endpoint |
+| `page` | `1` | Página (empieza en 1) |
+| `pageSize` | `50` | Registros por página (máx. 500) |
+
+```bash
+curl "localhost:4000/metrics?from=2026-01-01&to=2026-03-31&target=http://demo-api:3000/health&page=1&pageSize=20"
+```
+
+```jsonc
+{
+  "filters":    { "target": "http://demo-api:3000/health", "from": "2026-01-01T00:00:00.000Z", "to": "2026-04-01T00:00:00.000Z" },
+  "pagination": { "page": 1, "pageSize": 20, "total": 2160, "totalPages": 108 },
+  "summary": [   // ← calculado sobre TODO el rango, no solo la página: aquí está la respuesta
+    {
+      "target_url": "http://demo-api:3000/health",
+      "total_checks": 2160, "up_checks": 1890, "down_checks": 270,
+      "uptime_pct": 87.5, "avg_response_ms": 20,
+      "first_check": "2026-01-01T00:00:00.000Z", "last_check": "2026-03-31T23:00:00.000Z",
+      "last_down_at": "2026-03-31T20:00:00.000Z"
+    }
+  ],
+  "data": [ /* los chequeos de esta página, más recientes primero */ ]
+}
+```
+
+Las fechas se manejan en **UTC**. Fechas inválidas o `from >= to` regresan `400`.
 
 ## Guion para la clase
 
@@ -67,6 +100,7 @@ curl -i localhost:3000/health              #    ...ahora responde 503
 curl localhost:4000/status                 # 4. last_is_up=false y baja el uptime
 docker compose stop demo-api               # 5. Ahora ni responde: error ENOTFOUND / ECONNREFUSED
 docker compose start demo-api
+curl "localhost:4000/metrics?from=2026-01-01&page=1&pageSize=5"   # 6. Historial paginado + uptime del rango
 docker compose exec db psql -U health -c "select * from health_checks order by checked_at desc limit 10;"
 ```
 
@@ -75,6 +109,7 @@ Preguntas para discutir con el alumno:
 - ¿Qué diferencia hay entre **"no responde"** (timeout / conexión rechazada) y **"responde 503"**?
 - **Liveness vs readiness**: "el proceso está vivo" vs "puedo atender tráfico (mi BD responde)".
 - ¿Qué debería revisar un `/health` real? (BD, colas, APIs de las que depende…) ¿Y qué **no** (algo lento o caro)?
+- ¿Por qué el `summary` se calcula en SQL sobre todo el rango y no sumando la página? ¿Y por qué hay índice en `checked_at`?
 - ¿Qué pasa si el chequeo tarda más que el intervalo? (ver `running` en `monitor/src/checker.js`)
 - ¿Cómo alertarías? (ej. 3 fallos seguidos → mandar un mensaje a Teams/Slack)
 
