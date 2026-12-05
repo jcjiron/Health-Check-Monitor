@@ -5,6 +5,7 @@ Ejemplo para enseñar **cómo funciona el endpoint `/health` de un microservicio
 1. **`demo-api`**: un microservicio Express que expone `GET /health` (200 = UP, 503 = DOWN).
 2. **`monitor`**: un servicio Node + Express con un **cron** que cada `CHECK_INTERVAL_MS` milisegundos le tira un `GET` a cada URL de `TARGETS` y **guarda en Postgres** la fecha y si estuvo activo.
 3. **`db`**: Postgres con la tabla `health_checks`.
+4. **`uptime-kuma`**: la herramienta open source que hace lo mismo "ya hecho", para comparar (ver abajo).
 
 ```
             cada N ms (GET)
@@ -113,6 +114,20 @@ Preguntas para discutir con el alumno:
 - ¿Qué pasa si el chequeo tarda más que el intervalo? (ver `running` en `monitor/src/checker.js`)
 - ¿Cómo alertarías? (ej. 3 fallos seguidos → mandar un mensaje a Teams/Slack)
 
+## Uptime Kuma (la versión "ya hecha")
+
+Viene en el mismo `docker compose up`. Abre **http://localhost:3001**:
+
+1. **Primera vez**: te pide elegir base de datos → **SQLite** (la embebida, sin configurar nada). Luego creas usuario y contraseña de admin.
+2. **Add New Monitor** → tipo **HTTP(s)**:
+   - URL: `http://demo-api:3000/health` (por nombre de servicio, igual que nuestro monitor)
+   - Heartbeat Interval: `10` segundos
+3. Haz `curl -X POST localhost:3000/toggle` y mira cómo Kuma lo marca en rojo, igual que nuestro `/status`.
+
+Tip para la clase: pon lado a lado el dashboard de Kuma y `GET /metrics`. Lo que hicimos a mano (cron + GET + guardar en BD + % uptime) es exactamente lo que Kuma hace por dentro, más alertas (Teams, Slack, correo, Telegram…) y páginas de estado.
+
+Sus datos se guardan en el volumen `kuma-data` (se borran con `docker compose down -v`). Si solo quieres Kuma: `docker compose up -d uptime-kuma`.
+
 ## Estructura
 
 ```
@@ -152,7 +167,7 @@ Hay **dos piezas** distintas y conviene separarlas en la clase:
 | AWS: **Route 53 health checks** / **CloudWatch Synthetics** | Equivalente en AWS |
 | GCP: **Cloud Monitoring uptime checks** | Equivalente en Google Cloud |
 | **Kubernetes** liveness / readiness probes | Reinicia o saca de servicio al pod que falla (no guarda historial) |
-| **Uptime Kuma** | Self-hosted, un solo contenedor Docker, con dashboard y alertas. Lo más parecido a este repo "ya hecho" |
+| **Uptime Kuma** | Self-hosted, un solo contenedor Docker, con dashboard y alertas. Lo más parecido a este repo "ya hecho" (**incluido en el compose**) |
 | **Gatus**, **Prometheus + Blackbox Exporter + Grafana** | Self-hosted, más orientados a métricas/SRE |
 | **Spring Boot Admin** | Dashboard que lee los Actuator de tus servicios Spring |
 
