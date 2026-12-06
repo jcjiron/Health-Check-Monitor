@@ -1,6 +1,6 @@
 # Health Check Monitor 🩺
 
-Ejemplo para enseñar **cómo funciona el endpoint `/health` de un microservicio** y cómo un *monitor* lo vigila:
+Ejemplo de **cómo funciona el endpoint `/health` de un microservicio** y cómo un *monitor* lo vigila:
 
 1. **`demo-api`**: un microservicio Express que expone `GET /health` (200 = UP, 503 = DOWN).
 2. **`monitor`**: un servicio Node + Express con un **cron** que cada `CHECK_INTERVAL_MS` milisegundos le tira un `GET` a cada URL de `TARGETS` y **guarda en Postgres** la fecha y si estuvo activo.
@@ -91,7 +91,7 @@ curl "localhost:4000/metrics?from=2026-01-01&to=2026-03-31&target=http://demo-ap
 
 Las fechas se manejan en **UTC**. Fechas inválidas o `from >= to` regresan `400`.
 
-## Guion para la clase
+## Probarlo paso a paso
 
 ```bash
 curl localhost:3000/health                 # 1. Así se ve un health sano
@@ -105,7 +105,7 @@ curl "localhost:4000/metrics?from=2026-01-01&page=1&pageSize=5"   # 6. Historial
 docker compose exec db psql -U health -c "select * from health_checks order by checked_at desc limit 10;"
 ```
 
-Preguntas para discutir con el alumno:
+Para pensar:
 
 - ¿Qué diferencia hay entre **"no responde"** (timeout / conexión rechazada) y **"responde 503"**?
 - **Liveness vs readiness**: "el proceso está vivo" vs "puedo atender tráfico (mi BD responde)".
@@ -124,7 +124,7 @@ Viene en el mismo `docker compose up`. Abre **http://localhost:3001**:
    - Heartbeat Interval: `10` segundos
 3. Haz `curl -X POST localhost:3000/toggle` y mira cómo Kuma lo marca en rojo, igual que nuestro `/status`.
 
-Tip para la clase: pon lado a lado el dashboard de Kuma y `GET /metrics`. Lo que hicimos a mano (cron + GET + guardar en BD + % uptime) es exactamente lo que Kuma hace por dentro, más alertas (Teams, Slack, correo, Telegram…) y páginas de estado.
+Compáralo: pon lado a lado el dashboard de Kuma y `GET /metrics`. Lo que hicimos a mano (cron + GET + guardar en BD + % uptime) es exactamente lo que Kuma hace por dentro, más alertas (Teams, Slack, correo, Telegram…) y páginas de estado.
 
 Sus datos se guardan en el volumen `kuma-data` (se borran con `docker compose down -v`). Si solo quieres Kuma: `docker compose up -d uptime-kuma`.
 
@@ -146,7 +146,7 @@ monitor/src/
 
 ## ¿Esto ya existe? Sí — así se hace en el mundo real
 
-Hay **dos piezas** distintas y conviene separarlas en la clase:
+Hay **dos piezas** distintas y conviene separarlas:
 
 **A) Exponer el `/health`** (lo hace cada microservicio):
 

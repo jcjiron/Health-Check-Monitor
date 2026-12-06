@@ -1,4 +1,4 @@
-// Microservicio de ejemplo. Lo importante para la clase es GET /health.
+// Microservicio de ejemplo. Lo importante es GET /health.
 const express = require('express');
 
 const app = express();
