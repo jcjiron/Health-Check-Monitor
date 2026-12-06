@@ -15,6 +15,11 @@ Ejemplo de **cómo funciona el endpoint `/health` de un microservicio** y cómo 
     └── INSERT ──▶ Postgres (health_checks)
 ```
 
+> **En la nube esto ya existe como servicio administrado:**
+> - **Azure:** Application Insights → *Availability tests*
+> - **AWS:** Route 53 *health checks* / CloudWatch *Synthetics*
+> - **Google Cloud:** Cloud Monitoring → *Uptime checks*
+
 ## Levantarlo
 
 ```bash
